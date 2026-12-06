@@ -32,25 +32,15 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            cdk/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install site dependencies
         run: npm ci
-
-      - name: Install CDK dependencies
-        run: npm ci
-        working-directory: cdk
 
       - name: Build site
         run: npm run build
         env:
           GATSBY_TELEMETRY_DISABLED: '1'
-
-      - name: Check infrastructure and app routing
-        run: npm test -- --runInBand
-        working-directory: cdk
 
       - name: Authenticate to AWS
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -60,6 +50,5 @@ jobs:
           allowed-account-ids: '097029023067'
           role-session-name: github-${{ github.run_id }}
 
-      - name: Deploy site with CDK
-        run: npx --no-install cdk deploy PhosphorLoopStack HostStack --require-approval never --ci
-        working-directory: cdk
+      - name: Publish site assets
+        run: bash tools/deploy-site.sh

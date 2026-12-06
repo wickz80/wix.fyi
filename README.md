@@ -9,77 +9,30 @@ npm run develop
 
 ### Deployment
 
-Gatsby build is outputted to `public/`. 
+[Deploy production](.github/workflows/deploy.yml) builds Gatsby on pushes to
+`main` and manual runs. It publishes `public/` to the website bucket and refreshes
+only its cache paths. For a local release with authorized AWS credentials, run:
 
-```shell
+```sh
 npm run build
+bash tools/deploy-site.sh
 ```
 
-These files are then copied to S3 and deployed via CDK.
-```shell
-cd cdk
-npx cdk deploy PhosphorLoopStack HostStack
+GitHub Actions assumes `wix-fyi-github-deploy` with OIDC. Its branch-scoped role
+can publish website objects and invalidate the shared CloudFront distribution.
+It has no stack-deployment permissions. Administrator setup is separate from
+site releases:
+
+```sh
+aws cloudformation deploy \
+  --template-file cdk/github-actions.yaml \
+  --stack-name wix-fyi-github-actions \
+  --region us-east-1 \
+  --capabilities CAPABILITY_NAMED_IAM
 ```
 
-### Automatic production deployment
-
-[Deploy production](.github/workflows/deploy.yml) builds and deploys `PhosphorLoopStack` and `HostStack`
-on every push to `main`, including merged PRs and pushes containing multiple
-commits. It installs both lockfiles with `npm ci`, builds Gatsby, then runs CDK
-to upload `public/` to S3 and invalidate CloudFront. The Actions tab also offers
-a manual run on `main`. Deployments run one at a time; an active deployment
-finishes before the latest pending push runs.
-
-Authentication uses GitHub OIDC and temporary AWS credentials, following the
-[AWS credentials action](https://github.com/aws-actions/configure-aws-credentials).
-No AWS access keys or GitHub secrets are needed. The IAM trust policy permits
-only `wickz80/wix.fyi` on `main`. The workflow intentionally uses a branch OIDC
-subject; adding a GitHub environment to the job requires updating that policy.
-
-#### One-time AWS setup
-
-Run these commands from the repository root with your usual AWS administrator
-credentials for account `097029023067`. The production region is `us-east-1`.
-
-1. Confirm the account and the existing CDK bootstrap stack:
-
-   ```shell
-   aws sts get-caller-identity
-   aws cloudformation describe-stacks --stack-name CDKToolkit --region us-east-1
-   ```
-
-   The IAM policy uses the default CDK bootstrap qualifier, `hnb659fds`. If this
-   environment has never been bootstrapped, install the CDK dependencies and run
-   `cd cdk && npx cdk bootstrap aws://097029023067/us-east-1` first. The workflow
-   assumes the existing bootstrap deployment, file publishing, and lookup roles;
-   CloudFormation continues using its existing execution role and permissions.
-
-2. Check whether the account already has GitHub's OIDC provider:
-
-   ```shell
-   aws iam list-open-id-connect-providers
-   ```
-
-3. Create the deployment role using the included standalone CloudFormation
-   template (this does not deploy or change the website):
-
-   ```shell
-   aws cloudformation deploy \
-     --template-file cdk/github-actions.yaml \
-     --stack-name wix-fyi-github-actions \
-     --region us-east-1 \
-     --capabilities CAPABILITY_NAMED_IAM
-   ```
-
-   If GitHub's provider already exists, append:
-
-   ```shell
-   --parameter-overrides ExistingOidcProviderArn=arn:aws:iam::097029023067:oidc-provider/token.actions.githubusercontent.com
-   ```
-
-After setup, merge the workflow into `main` to trigger the first deployment.
-The role ARN and account in the workflow match this setup template and the
-current production CDK configuration.
+The deployed stack owns the account’s GitHub OIDC provider. Preserve the existing
+`ExistingOidcProviderArn` parameter during updates because app roles share it.
 
 ### Independent Phosphor Loop deployment
 
@@ -103,3 +56,9 @@ expose the loop bucket name and shared CloudFront distribution ID.
 The shared domain and `/loop` routing stay in `HostStack`. App resources and future
 session storage/APIs belong in `PhosphorLoopStack`, which has no dependency back
 on the website stack. See [the infrastructure guide](docs/phosphor-loop.md).
+
+## Independent production releases
+
+The wix.fyi workflow publishes Gatsby assets into the website bucket and refreshes the website's cache paths. The Phosphor Loop repository publishes to its own bucket and refreshes `/loop`. Wix Lab apps deploy separately through the platform workflow.
+
+The site publish script excludes app paths and keeps older objects available for clients with cached pages. Routine releases do not update DNS, CloudFront behaviors, or CloudFormation stacks. Changes to the shared distribution belong in a separate infrastructure change set that preserves the deployed app origins and behaviors. The checked-in CDK baseline predates some live routes, so do not use it as a wholesale replacement for the live HostStack template.
